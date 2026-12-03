@@ -1,0 +1,10 @@
+{
+  "dataset": "historical",
+  "input_sha256": "f9c0a769299a49ddee2d43199f755b8ad6a2105616b736c04ee0dd060dedbd47",
+  "training_last_exit": "2023-12-25",
+  "scored_first_signal": "2024-01-05",
+  "scored_last_exit": "2024-12-30",
+  "train_weeks": 134,
+  "scored_weeks": 50,
+  "split": "validation"
+}

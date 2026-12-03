@@ -1,0 +1,28 @@
+{
+  "source": "Tencent Finance ETF daily K-line",
+  "endpoint": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+  "adjustment": "hfq",
+  "request_from": "2020-10-01",
+  "request_to": "2025-12-31",
+  "symbols": [
+    "159915",
+    "510300",
+    "510500",
+    "512100",
+    "588000"
+  ],
+  "sessions": 1246,
+  "rows": 6228,
+  "first_date": "2020-11-16",
+  "last_date": "2025-12-31",
+  "verified_gaps": {
+    "159915": [
+      "2021-02-08"
+    ],
+    "512100": [
+      "2022-09-02"
+    ]
+  },
+  "assembled_utc": "2026-12-02T07:34:17.332827+00:00",
+  "sha256": "f9c0a769299a49ddee2d43199f755b8ad6a2105616b736c04ee0dd060dedbd47"
+}

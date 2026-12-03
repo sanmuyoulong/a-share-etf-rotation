@@ -1,0 +1,5 @@
+strategy,unchanged_weeks,weeks_replacing_one,weeks_replacing_two,cumulative_two_sided_turnover
+equal_weight,50,0,0,2.505493
+momentum20,24,22,4,32.29554
+ridge,32,17,1,21.338176
+random_forest,16,29,5,41.259004
