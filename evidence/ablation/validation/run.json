@@ -1,0 +1,33 @@
+{
+  "dataset": "historical",
+  "input_sha256": "f9c0a769299a49ddee2d43199f755b8ad6a2105616b736c04ee0dd060dedbd47",
+  "training_last_exit": "2023-12-25",
+  "scored_first_signal": "2024-01-05",
+  "scored_last_exit": "2024-12-30",
+  "train_weeks": 134,
+  "scored_weeks": 50,
+  "split": "validation",
+  "gbdt_params": {
+    "loss": "squared_error",
+    "n_estimators": 100,
+    "learning_rate": 0.05,
+    "max_depth": 2,
+    "min_samples_leaf": 20,
+    "random_state": 42
+  },
+  "comparison": "Exploratory comparison added after reviewing the original 2025 results.",
+  "ablation_removed_features": {
+    "gbdt": [],
+    "gbdt_without_mom20": [
+      "mom20"
+    ],
+    "gbdt_without_mom60": [
+      "mom60"
+    ],
+    "gbdt_without_mom20_mom60": [
+      "mom20",
+      "mom60"
+    ]
+  },
+  "ablation_sample_policy": "Keep the same complete feature panel for all variants."
+}

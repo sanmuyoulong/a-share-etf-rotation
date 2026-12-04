@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -22,6 +22,19 @@ PARTITIONS = {"validation": ("2024-01-01", "2024-12-31"), "test": ("2025-01-01",
 COSTS = (0, 10, 25)
 BASELINES = ("equal_weight", "momentum20")
 MODELS = ("ridge", "random_forest")
+GBDT_PARAMS = {
+    "loss": "squared_error",
+    "n_estimators": 100,
+    "learning_rate": 0.05,
+    "max_depth": 2,
+    "min_samples_leaf": 20,
+    "random_state": 42,
+}
+MOMENTUM_ABLATIONS = {
+    "gbdt_without_mom20": ("mom20",),
+    "gbdt_without_mom60": ("mom60",),
+    "gbdt_without_mom20_mom60": ("mom20", "mom60"),
+}
 
 
 def read_prices(path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -78,18 +91,26 @@ def subset(panel: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
     return panel.loc[(panel.signal_date >= start) & (panel.exit_date <= end)].copy()
 
 
-def predictions(train: pd.DataFrame, evaluation: pd.DataFrame) -> pd.DataFrame:
+def predictions(train: pd.DataFrame, evaluation: pd.DataFrame, *,
+                include_gbdt: bool = False, ablate_momentum: bool = False) -> pd.DataFrame:
     if train.empty or evaluation.empty or train.exit_date.max() >= evaluation.signal_date.min():
         raise ValueError("Training labels must be observable before every evaluation signal.")
     ridge = make_pipeline(StandardScaler(), Ridge(alpha=10))
     forest = RandomForestRegressor(n_estimators=120, max_depth=4, min_samples_leaf=20,
                                    max_features=.75, random_state=42, n_jobs=2)
+    models = [("ridge", ridge, FEATURES), ("random_forest", forest, FEATURES)]
+    if include_gbdt or ablate_momentum:
+        models.append(("gbdt", GradientBoostingRegressor(**GBDT_PARAMS), FEATURES))
+    if ablate_momentum:
+        for name, removed_features in MOMENTUM_ABLATIONS.items():
+            retained_features = [feature for feature in FEATURES if feature not in removed_features]
+            models.append((name, GradientBoostingRegressor(**GBDT_PARAMS), retained_features))
     scored = evaluation.copy()
     scored["momentum20"] = scored.mom20
     with threadpool_limits(limits=2):
-        for name, model in (("ridge", ridge), ("random_forest", forest)):
-            model.fit(train[FEATURES], train.label)
-            scored[name] = model.predict(evaluation[FEATURES])
+        for name, model, features in models:
+            model.fit(train[features], train.label)
+            scored[name] = model.predict(evaluation[features])
     return scored
 
 
@@ -177,7 +198,8 @@ def rank_ic(scored: pd.DataFrame, score: str) -> pd.Series:
     return pd.Series(correlations, dtype=float, name="rank_ic").rename_axis("signal_date")
 
 
-def run(path: Path, output: Path, group: str, synthetic: bool):
+def run(path: Path, output: Path, group: str, synthetic: bool, *,
+        include_gbdt: bool = False, ablate_momentum: bool = False):
     if not synthetic:
         marker = path.with_suffix(".json")
         if not marker.exists():
@@ -192,12 +214,18 @@ def run(path: Path, output: Path, group: str, synthetic: bool):
         raise ValueError("Real data must cover the locked 2021–2025 study window.")
     panel = build_panel(opens, closes)
     train = subset(panel, "2021-01-01", "2023-12-31")
-    scored = predictions(train, subset(panel, *PARTITIONS[group]))
+    scored = predictions(train, subset(panel, *PARTITIONS[group]),
+                         include_gbdt=include_gbdt, ablate_momentum=ablate_momentum)
     if scored.entry_date.nunique() < 40 or train.entry_date.nunique() < 120:
         raise ValueError("Insufficient eligible training or evaluation weeks.")
     output.mkdir(parents=True, exist_ok=True)
+    methods = (*BASELINES, *MODELS)
+    if include_gbdt or ablate_momentum:
+        methods += ("gbdt",)
+    if ablate_momentum:
+        methods += tuple(MOMENTUM_ABLATIONS)
     metrics = []
-    for method in (*BASELINES, *MODELS):
+    for method in methods:
         ic = rank_ic(scored, method) if method != "equal_weight" else pd.Series(dtype=float)
         for bps in COSTS:
             nav, trades = simulate(opens, scored, method, bps)
@@ -219,19 +247,26 @@ def run(path: Path, output: Path, group: str, synthetic: bool):
             "scored_last_exit": str(scored.exit_date.max().date()),
             "train_weeks": int(train.entry_date.nunique()),
             "scored_weeks": int(scored.entry_date.nunique()), "split": group}
+    if include_gbdt or ablate_momentum:
+        meta["gbdt_params"] = GBDT_PARAMS
+        if not synthetic:
+            meta["comparison"] = "Exploratory comparison added after reviewing the original 2025 results."
+    if ablate_momentum:
+        meta["ablation_removed_features"] = {"gbdt": (), **MOMENTUM_ABLATIONS}
+        meta["ablation_sample_policy"] = "Keep the same complete feature panel for all variants."
     (output / "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    make_plot(output, group, synthetic)
+    make_plot(output, group, synthetic, methods=methods)
     return result
 
 
-def make_plot(output: Path, group: str, synthetic: bool):
+def make_plot(output: Path, group: str, synthetic: bool, *, methods=(*BASELINES, *MODELS)):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
     fig = Figure(figsize=(9, 4.5), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
-    for method in (*BASELINES, *MODELS):
+    for method in methods:
         values = pd.read_csv(output / f"{method}_nav.csv", parse_dates=["date"])
         ax.plot(values.date, values.nav, label=method, linewidth=1.4)
     label = "Synthetic demo" if synthetic else "A-share ETF study"
@@ -259,14 +294,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("split", choices=PARTITIONS)
     parser.add_argument("--demo", action="store_true", help="Run visibly labeled synthetic data.")
+    experiments = parser.add_mutually_exclusive_group()
+    experiments.add_argument("--include-gbdt", action="store_true", help="Add GBDT and use a separate output directory.")
+    experiments.add_argument("--ablate-momentum", action="store_true", help="Compare full GBDT with reduced momentum inputs.")
     args = parser.parse_args()
     mode = "demo" if args.demo else "history"
     root = Path(__file__).resolve().parent
     path = root / "data" / f"{mode}.csv"
     if args.demo:
         write_demo(path)
-    output = root / "results" / mode / args.split
-    print(run(path, output, args.split, args.demo).to_string(index=False, float_format=lambda n: f"{n:.4f}"))
+    if args.ablate_momentum:
+        output_mode = f"{mode}_ablation"
+    elif args.include_gbdt:
+        output_mode = f"{mode}_gbdt"
+    else:
+        output_mode = mode
+    output = root / "results" / output_mode / args.split
+    metrics = run(path, output, args.split, args.demo,
+                  include_gbdt=args.include_gbdt, ablate_momentum=args.ablate_momentum)
+    print(metrics.to_string(index=False, float_format=lambda n: f"{n:.4f}"))
 
 
 if __name__ == "__main__":

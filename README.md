@@ -1,10 +1,16 @@
 # A 股 ETF 周频轮动研究
 
-在固定的五只 A 股 ETF 上，比较五只等权、20 日动量前两名、岭回归和随机森林。研究问题是：**计入交易成本后，模型的收益优势还能保留多少？**
+用五只 A 股 ETF 的历史行情，比较等权、20 日动量、岭回归、随机森林和梯度提升树（GBDT）。研究覆盖从因子计算、按时间训练和验证，到模拟成交、核对费用和比较回测结果的流程。
 
-[一页研究报告（PDF）](reports/ETF周频轮动研究报告.pdf) · [2025 样本外指标](evidence/test/metrics.csv) · [2024 验证期指标](evidence/validation/metrics.csv)
+[综合实验报告（PDF）](reports/etf-rotation-study/report.pdf) · [LaTeX 源码](reports/etf-rotation-study) · [原始样本外指标](evidence/test/metrics.csv) · [消融实验指标](evidence/ablation/test/metrics.csv)
 
-## 2025 年样本外结果
+## 主要结果
+
+- **原始样本外检验。** 按每笔成交金额计 10 bp（0.10%），2025 年岭回归在原始四种策略中累计收益最高，为 **45.72%**。随机森林在零费率下领先等权 **8.79 个百分点**，在 25 bp 下落后 **4.98 个百分点**。
+- **后续探索。** 2025 年完整 GBDT 的 10 bp 累计收益为 **36.02%**。去掉 60 日动量后升至 **47.57%**，累计双边换手从 **54.15 倍**降到 **45.24 倍**，最大回撤由 **15.29%** 加深到 **17.04%**。
+- 按 10 bp 比较，2024 年最好的 GBDT 消融版本是去掉 20 日动量，2025 年是去掉 60 日动量。扩展实验复用了已经看过的区间，两年的结果仍需用新的留出数据验证。
+
+## 原始实验的 2025 年样本外结果
 
 | 策略 | 零成本累计收益 | 每笔扣 0.10% | 每笔扣 0.25% | 最大回撤（0.10%） |
 |---|---:|---:|---:|---:|
@@ -17,6 +23,19 @@
 
 ![2025 年样本外净值曲线，按每笔成交金额收取 0.10%](evidence/test/nav.png)
 
+## GBDT 与特征消融
+
+完整 GBDT 沿用四个输入、训练样本、交易时点和成本档位。消融组固定相同超参数，分别去掉 20 日动量、60 日动量，或同时去掉两列。每组重新训练并在同一批周样本上比较。下表是按 10 bp 计费的累计收益。
+
+| GBDT 版本 | 2024 验证期 | 2025 历史区间 |
+|---|---:|---:|
+| 完整四特征 | 15.14% | 36.02% |
+| 去掉 20 日动量 | **32.26%** | 35.45% |
+| 去掉 60 日动量 | 18.03% | **47.57%** |
+| 同时去掉 20 日和 60 日动量 | 20.43% | 40.04% |
+
+[GBDT 对照指标（2024）](evidence/gbdt/validation/metrics.csv) · [GBDT 对照指标（2025）](evidence/gbdt/test/metrics.csv) · [消融完整指标（2024）](evidence/ablation/validation/metrics.csv) · [消融完整指标（2025）](evidence/ablation/test/metrics.csv) · [逐周持仓（2024）](evidence/ablation/validation/holdings_10bps.csv) · [逐周持仓（2025）](evidence/ablation/test/holdings_10bps.csv)
+
 ## 实验协议
 
 - 固定资产池为 159915、510300、510500、512100、588000。使用腾讯财经后复权日线。两处训练期缺档保留，涉及缺失特征或进出场价的训练周跳过。
@@ -26,7 +45,7 @@
 
 ## 复现
 
-Python 3.11。先用合成行情检查环境，再下载真实行情运行历史验证和测试：
+使用 Python 3.11。先用合成行情检查环境，再下载真实行情运行验证和测试。
 
 ```powershell
 py -3.11 -m venv .venv
@@ -35,6 +54,13 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe download_prices.py
 .\.venv\Scripts\python.exe etf_lab.py validation
 .\.venv\Scripts\python.exe etf_lab.py test
+.\.venv\Scripts\python.exe etf_lab.py validation --include-gbdt
+.\.venv\Scripts\python.exe etf_lab.py test --include-gbdt
+.\.venv\Scripts\python.exe etf_lab.py validation --ablate-momentum
+.\.venv\Scripts\python.exe etf_lab.py test --ablate-momentum
 ```
 
-历史结果会写入 `results/history/`，包括指标、净值、每周信号和成交账本。仓库中的 `evidence/` 保存本次报告使用的汇总指标、净值图和成交复盘摘录。运行指纹可核对 [行情来源记录](evidence/data_provenance.json) 与 [2025 运行记录](evidence/test/run.json)。原始行情由下载脚本写入本地 `data/`。
+原始、GBDT 与消融结果分别写入 `results/history/`、`results/history_gbdt/` 和 `results/history_ablation/`，包括指标、净值、每周信号和成交账本。仓库的 `evidence/` 保存汇总指标、运行记录、原始实验净值图和成交复盘，以及消融版本的逐周持仓。运行指纹可核对 [行情来源记录](evidence/data_provenance.json) 与 [2025 运行记录](evidence/test/run.json)。原始行情由下载脚本写入本地 `data/`。
+
+
+在 `reports/etf-rotation-study/` 运行 `latexmk -xelatex main.tex` 可重新编译综合报告。只安装了 XeLaTeX 时，连续运行两次 `xelatex main.tex` 即可生成带交叉引用的 PDF。

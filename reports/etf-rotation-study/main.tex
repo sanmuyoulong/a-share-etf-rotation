@@ -1,0 +1,233 @@
+\documentclass[UTF8,a4paper,zihao=-4,fontset=none]{ctexart}
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{lmodern}
+\usepackage{amsmath,booktabs,tabularx,array,graphicx,caption,needspace,float,xurl}
+\usepackage[hidelinks]{hyperref}
+
+\IfFontExistsTF{SimSun}{%
+  \setCJKmainfont[BoldFont=SimHei,ItalicFont=KaiTi]{SimSun}%
+  \setCJKsansfont{SimHei}%
+  \setCJKmonofont{FangSong}%
+}{%
+  \setCJKmainfont[BoldFont=FandolHei-Regular,ItalicFont=FandolKai-Regular]{FandolSong-Regular}%
+  \setCJKsansfont{FandolHei-Regular}%
+  \setCJKmonofont{FandolFang-Regular}%
+}
+\ctexset{
+  section={format=\large\bfseries,beforeskip=1.25ex plus .3ex,afterskip=.75ex},
+  subsection={format=\normalsize\bfseries,beforeskip=1.1ex plus .3ex,afterskip=.55ex}
+}
+\captionsetup{font=small,labelsep=quad,skip=6pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+\graphicspath{{images/}}
+\hypersetup{pdftitle={A 股 ETF 周频轮动实验报告},pdfsubject={交易成本、梯度提升树与动量特征消融}}
+\linespread{1.13}
+\renewcommand{\arraystretch}{1.13}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0pt}
+\pagestyle{plain}
+\widowpenalty=10000
+\clubpenalty=10000
+
+\newcommand{\resulttable}[4][!htbp]{%
+  \begin{table}[#1]
+    \centering
+    \small
+    \caption{#2}\label{#3}
+    #4
+  \end{table}%
+}
+\newcommand{\chart}[4]{%
+  \begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=.94\linewidth]{#1}
+    \caption[#2]{#2。#4}\label{#3}
+  \end{figure}%
+}
+
+\input{tables.tex}
+\title{\bfseries A 股 ETF 周频轮动实验报告}
+\author{}
+\date{}
+\makeatletter
+\renewcommand{\@maketitle}{%
+  \begin{center}
+    \LARGE\@title\par
+  \end{center}
+  \vspace{.5em}
+}
+\makeatother
+
+\begin{document}
+\maketitle
+\begin{abstract}
+本研究在固定的五只 A 股股票 ETF 中，比较五只等权、20 日动量、岭回归、随机森林和梯度提升树（GBDT），并对 GBDT 的 20 日和 60 日动量做单列及联合消融。股票 ETF 是在交易所买卖、持有股票组合的基金。这里用同一批日线、周频交易时点及三档费用，检验模型产生的收益能否覆盖额外交易成本。
+
+在原始样本外检验中，2025 年按每笔成交金额扣 10 bp（0.10\%），岭回归累计收益为 45.72\%，随机森林为 43.35\%，五只等权为 40.25\%。随机森林相对等权的收益差从零费率的 $+8.79$ 个百分点缩为 $+3.10$，到 25 bp 时转为 $-4.98$ 个百分点。
+
+在后续探索中，完整 GBDT 在 2025 年的 10 bp 净收益为 36.02\%。删去 60 日动量后，同口径收益升至 47.57\%，平均 Rank IC 上升、换手下降，最大回撤加深。2024 年表现最好的删法是只去掉 20 日动量。
+
+\par\noindent\textbf{关键词}：ETF 轮动，交易成本，梯度提升树，特征消融
+\end{abstract}
+
+\section{研究问题与数据}
+第一，按近期涨幅或模型预测选两只 ETF，是否优于五只等权？第二，费用变化会不会改变结论？第三，固定 GBDT 后，20 日和 60 日动量是否提供增量信息？对第三个问题同时比较单列删除与联合删除，避免用单次消融推断两种特征的替代关系。
+
+使用腾讯财经的后复权日线\cite{data}，固定标的为 159915、510300、510500、512100 和 588000。共同覆盖期为 2020 年 11 月 16 日至 2025 年 12 月 31 日，共 1,246 个交易日、6,228 条有效记录。两处源数据缺档位于 2021 年 2 月 8 日（159915）和 2022 年 9 月 2 日（512100）。保留交易日期，周样本的必要特征或进出场价格缺失时剔除该周。模型使用完全相同的周面板，样本划分见表~\ref{tab:split}。
+
+\resulttable{样本划分}{tab:split}{%
+\begin{tabularx}{\linewidth}{@{}lrr>{\raggedright\arraybackslash}X@{}}
+\toprule
+用途 & 合格周 & ETF-周记录 & 时间范围与说明\\
+\midrule
+训练 & 134 & 670 & 2021--2023 年，最后一个标签在 2023-12-25 兑现\\
+验证 & 50 & 250 & 2024 年，首个信号 01-05，最后退出 12-30\\
+原始样本外 & 51 & 255 & 2025 年，首个信号 01-03，最后退出 12-29\\
+\bottomrule
+\end{tabularx}
+}
+
+一条记录对应一只 ETF 在一周的特征和未来收益。2025 年对原始四种策略是事先封存的测试区间。加入 GBDT 和开展消融时，该区间的表现已经看过，因此后续结论属于探索性对照。
+
+\Needspace{9\baselineskip}
+\section{研究方法}
+\subsection{信号、特征与标签}
+每周最后一个交易日收盘后形成信号。下一交易周首日开盘按目标权重调仓，再下一交易周首日开盘兑现本轮标签。节假日按实际交易日定位。设 $C_{i,t}$ 为 ETF $i$ 在信号日 $t$ 的复权收盘价，$O_{i,a(t)}$ 和 $O_{i,b(t)}$ 为本轮进、退出开盘价，输入与标签为
+\begin{equation}
+\begin{aligned}
+r_{i,t} &= \frac{C_{i,t}}{C_{i,t-1}}-1,\qquad
+m_{i,t}^{(k)} = \frac{C_{i,t}}{C_{i,t-k}}-1 \quad (k=5,20,60),\\
+y_{i,t} &= \frac{O_{i,b(t)}}{O_{i,a(t)}}-1.
+\end{aligned}
+\end{equation}
+第四个输入是截至 $t$ 的最近 20 个日收益率的样本标准差。各区间只纳入起止时点均位于区间内的周，模型在 2021--2023 年数据上拟合，之后固定用于打分。测试期间的实际收益不参与拟合或调参。
+
+\subsection{模型与对照}
+\resulttable{策略与模型设定}{tab:models}{%
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+策略 & 分数生成及仓位规则\\
+\midrule
+五只等权 & 每周按实际权重与目标权重的差额调仓，目标为每只 20\%。\\
+20 日动量 & 按 $m_{i,t}^{(20)}$ 排序，前两只各占 50\%。\\
+岭回归 & 用训练集均值和标准差标准化输入，采用 $\alpha=10$ 的 $L_2$ 正则化线性回归。\\
+随机森林 & 120 棵树，最大深度 4，叶子至少 20 条训练记录，候选特征比例 0.75，随机种子 42。\\
+GBDT & 平方误差，100 棵树，最大深度 2，学习率 0.05，叶子至少 20 条训练记录，随机种子 42。完整和删减版各自重训。\\
+\bottomrule
+\end{tabularx}
+}
+表~\ref{tab:models}汇总了各策略的设定。岭回归、随机森林与 GBDT 分别依据文献~\cite{ridge,rf,gbdt} 的方法。三个回归模型均预测 $y_{i,t}$，再取预测分数前两只，各占 50\%。分数相同按代码升序处理。GBDT 消融保留完整面板筛出的样本，四组固定同一套超参数。因此删列不会把原来因缺档而剔除的周重新加进来。
+
+\subsection{交易费用与账本}
+设调仓前净值为 $V_k^-$，资产市值为 $A_{i,k}^-$，目标权重为 $w_{i,k}$，单边费率为 $c$。交易后的净值 $V_k^+$ 满足
+\begin{equation}
+ V_k^+ + c\sum_i \bigl|w_{i,k}V_k^+-A_{i,k}^-\bigr|=V_k^- .
+\end{equation}
+程序用二分法求扣费后净值，再按目标权重成交。买入与卖出金额都计费，档位为 0、10 和 25 bp，10 bp 为主设定。每段以现金建仓，末期平仓。现金不计息。累计双边换手为各次买卖总金额除以当时调仓前净值之和，包含建仓与平仓。
+
+\subsection{评价指标}
+累计收益为期末净值除以期初净值再减一。最大回撤按开盘估值序列计算，表中用跌幅绝对值。年化波动率为日收益标准差乘 $\sqrt{252}$，夏普比率以无风险利率为零计算。Rank IC 在同一信号日用五只 ETF 的预测名次与实际收益名次计算 Spearman 相关，再跨周等权平均。常数分数周不计入。等权不生成排序分数。
+
+\section{原始实验：四种策略}
+原始实验按 2024 年验证和 2025 年封存样本外报告。两年均使用同一个已拟合设定、同一开盘成交规则与同一费率。表~\ref{tab:original-val} 和表~\ref{tab:original-test} 按成交费率报告累计收益，回撤和累计双边换手按照 10 bp 计算。
+
+\subsection{2024 年验证期}
+\resulttable{2024 年验证期的原始策略表现}{tab:original-val}{\OriginalValidation}
+等权在 10 bp 时收益最高（19.27\%）。随机森林零费率领先等权 2.93 个百分点，扣费后转为落后 2.31 个百分点。动量和岭回归在 10 bp 时均低于等权。
+
+\subsection{2025 年原始样本外}
+\resulttable{2025 年原始样本外的策略表现}{tab:original-test}{\OriginalTest}
+10 bp 时岭回归累计收益最高（45.72\%），等权的开盘净值最大回撤为 15.17\%，低于两种回归模型。随机森林在零费率时收益最高，至 25 bp 时收益降至 34.74\%，低于等权的 39.73\%。两个时段合看，随机森林的费后收益优势随年份和费用口径改变。
+
+2025 年四个策略的净值走势见图~\ref{fig:nav}。
+
+\chart{original_nav.pdf}{2025 年原始样本外净值}{fig:nav}{四条曲线均按 10 bp 计算，期初净值为 1。}
+
+\section{扩展实验：GBDT 与动量消融}
+\subsection{完整 GBDT 与随机森林}
+用 GBDT 替换打分模型时，四个输入和其他条件沿用原实验。2025 年完整 GBDT 的平均 Rank IC 为 0.0477，略高于随机森林的 0.0412，累计双边换手却由 41.26 倍升至 54.15 倍。完整 GBDT 的零费率收益已低于随机森林（43.60\% 对 49.39\%），扣费后差距扩大（36.02\% 对 43.35\%）。整体排名表现、实际选出的前两只和交易成本分别影响组合结果。
+
+\subsection{逐列删除与联合删除}
+\resulttable{GBDT 特征消融设定}{tab:settings}{%
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+训练版本 & 保留的输入\\
+\midrule
+完整 GBDT & 5 日、20 日、60 日动量及 20 日波动率\\
+去掉 20 日动量 & 5 日、60 日动量及 20 日波动率\\
+去掉 60 日动量 & 5 日、20 日动量及 20 日波动率\\
+去掉 20 日和 60 日动量 & 5 日动量及 20 日波动率\\
+\bottomrule
+\end{tabularx}
+}
+表~\ref{tab:settings}列出各版本的输入。每次重新训练并比较 0、10、25 bp 下的收益。相对完整 GBDT 的持仓变化由各段 10 bp 成交账本重建。对每个信号周，只要选出的两只 ETF 集合不同，就计作一周变化。下面的两年结果均属于后续探索。
+
+\subsection{2024 年消融结果}
+\resulttable{2024 年 GBDT 特征消融结果}{tab:ablation-val}{\AblationValidation}
+表~\ref{tab:ablation-val}中，只删 20 日动量在 10 bp 时取得该年的最高净收益，较完整 GBDT 增加 17.12 个百分点。持仓名单在 50 周中变了 27 周，换手也增加。这个收益差在零费率下已出现。
+
+\Needspace{15\baselineskip}
+\subsection{2025 年消融结果}
+\resulttable[H]{2025 年 GBDT 特征消融结果}{tab:ablation-test}{\AblationTest}
+表~\ref{tab:ablation-test}中，只删 60 日动量取得该年的最高净收益。只删 20 日动量在 10 bp 下略低于完整版本，同时删除两列的结果介于两种单列消融之间。同一删法在两年中的相对表现不同，因此这些结果支持继续检验动量窗口的有效性，暂时无法判断哪组输入能稳定胜出。
+
+\section{结果归因与稳健性}
+\subsection{成本敏感性}
+三档单边费率下的收益见图~\ref{fig:cost}。
+
+表~\ref{tab:cost}将净收益差分解为零费率收益差和费用拖累变化。费用拖累为同一策略的零费率收益减 10 bp 收益，其差异包含费用扣除后仓位和复利路径的变化。2025 年只删 60 日动量的版本比完整 GBDT 在零费率下多赚 10.81 个百分点，费用拖累少 0.74 个百分点，合计净增 11.55 个百分点。它与完整版有 19/51 周的入选集合不同，累计双边换手由 54.15 倍降至 45.24 倍，最大回撤由 15.29\% 升至 17.04\%。
+
+\chart{cost_sensitivity.pdf}{2025 年收益对单边费率的敏感性}{fig:cost}{左为原始检验，右为 GBDT 与消融对照。连线用于读取三档结果。}
+\resulttable{2025 年策略净收益差的分解}{tab:cost}{\CostAttribution}
+
+\subsection{调仓实例}
+随机森林在 2025 年的 50 次周间切换中，29 次换掉一只、5 次两只全换。以 2 月 17 日为例，第二名 510500 的预测收益为 0.637\%，第三名 512100 为 0.623\%。当周两只旧持仓均跌出前二，卖出与买入合计接近调仓前净值的两倍。按 10 bp 费用，程序核对出该笔组合调仓的费用约为当时净值的 0.20\%。这类排名边界使得很小的分数变化也可能触发较大的仓位调整。
+
+\section{结论与局限}
+原始实验显示，额外交易是判断模型能否优于等权的重要因素。消融实验进一步表明，特征改变既影响排序和选仓，也影响换手。这里使用固定的五只 ETF，存在样本选择偏差。成本和复权开盘价只描述本次模拟的执行口径，未模拟滑点、成交容量和限价。只删 60 日动量的结果是在已看过的期间中比较得出，本报告保留为候选方案。要检验它能否迁移，需要先冻结方案，再使用一段独立的新数据。
+
+\begin{thebibliography}{9}
+\bibitem{data} 腾讯财经. 后复权 ETF 日线，2020-11-16 至 2025-12-31.
+项目的 \path{data/history.json} 保存资产、缺档和数据快照指纹。
+\bibitem{ridge} Hoerl, A. E., and Kennard, R. W. (1970).
+\href{https://doi.org/10.1080/00401706.1970.10488634}{Ridge Regression: Biased Estimation for Nonorthogonal Problems}.
+\emph{Technometrics}.
+\bibitem{rf} Breiman, L. (2001).
+\href{https://doi.org/10.1023/A:1010933404324}{Random Forests}.
+\emph{Machine Learning}.
+\bibitem{gbdt} Friedman, J. H. (2001).
+\href{https://doi.org/10.1214/aos/1013203451}{Greedy Function Approximation: A Gradient Boosting Machine}.
+\emph{The Annals of Statistics}.
+\bibitem{repo} \href{https://github.com/sanmuyoulong/a-share-etf-rotation}{原始项目仓库}.
+收录四种策略的代码与原始证据，扩展实验依据本地项目的后续结果。
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{指标与复现}
+表~\ref{tab:supplement}补充主成本场景下的年化风险指标和排名表现。括号内为参与平均 Rank IC 的周数。最大回撤和换手分别见正文表格及运行输出。
+
+\subsection{10 bp 辅助指标}
+\resulttable{两段评估期间的风险与排序指标}{tab:supplement}{\Supplement}
+两段持有期分别为 50 周和 51 周。夏普的无风险收益率取零，年化采用 252 个交易日。排名结果仅适用于规定资产池与标签。
+
+\subsection{复现实验}
+以下命令从量化项目根目录运行\cite{repo}。项目内的原始行情快照带有 SHA-256，程序在实证运行前核对它与来源记录的一致性。合成行情只用于程序冒烟检查，不纳入本报告的收益比较。
+{\small
+\begin{verbatim}
+python etf_lab.py validation --demo
+python etf_lab.py validation
+python etf_lab.py test
+python etf_lab.py validation --include-gbdt
+python etf_lab.py test --include-gbdt
+python etf_lab.py validation --ablate-momentum
+python etf_lab.py test --ablate-momentum
+\end{verbatim}
+}
+原始实验输出位于 \texttt{results/history}，包含 GBDT 的输出位于
+\texttt{results/history\_gbdt}，消融实验输出位于 \texttt{results/history\_ablation}。
+本报告的指标表由 \texttt{metrics.csv} 生成。净值由
+\texttt{*\_nav.csv} 绘制，排名及交易归因由信号面板和成交账本核对。报告用
+\texttt{latexmk -xelatex main.tex} 或连续两次运行 \texttt{xelatex main.tex} 编译。
+
+\end{document}
